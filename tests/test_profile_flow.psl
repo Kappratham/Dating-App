@@ -1,0 +1,129 @@
+# Profile System Test
+$baseUrl = "http://localhost:5000"
+$timestamp = Get-Date -Format "HHmmss"
+$email = "user$timestamp@test.com"
+
+Write-Host "`n=== 1. Creating User ($email) ===" -ForegroundColor Yellow
+$signup = Invoke-WebRequest -Uri "$baseUrl/api/auth/signup" `
+    -Method POST `
+    -ContentType "application/json" `
+    -Body "{`"email`": `"$email`", `"password`": `"pass12345`"}"
+
+$token = ($signup.Content | ConvertFrom-Json).token
+Write-Host "✅ User created. Token obtained." -ForegroundColor Green
+
+Write-Host "`n=== 2. Creating Profile ===" -ForegroundColor Yellow
+$profileData = @{
+    name = "Alex Test"
+    age = 28
+    gender = "male"
+    looking_for = "female"
+    location = "New York, NY"
+    bio = "Testing the system!"
+    occupation = "Tester"
+    education = "Self Taught"
+    height = 180
+    prompt1_question = "A perfect Sunday is..."
+    prompt1_answer = "Coding and coffee."
+    interests = @("Coding", "Coffee")
+} | ConvertTo-Json
+
+$profile = Invoke-WebRequest -Uri "$baseUrl/api/profile/create" `
+    -Method POST `
+    -ContentType "application/json" `
+    -Headers @{Authorization = "Bearer $token"} `
+    -Body $profileData
+
+Write-Host "✅ Profile created!" -ForegroundColor Green
+Write-Host ($profile.Content | ConvertFrom-Json).message
+
+Write-Host "`n=== 3. Fetching My Profile ===" -ForegroundColor Yellow
+$myProfile = Invoke-WebRequest -Uri "$baseUrl/api/profile/me" `
+    -Method GET `
+    -Headers @{Authorization = "Bearer $token"}
+
+$p = ($myProfile.Content | ConvertFrom-Json).profile
+Write-Host "Name: $($p.name)"
+Write-Host "Bio: $($p.bio)"
+Write-Host "Completion: $($p.completion_percentage)%" -ForegroundColor Cyan
+
+Write-Host "`n=== 4. Updating Profile ===" -ForegroundColor Yellow
+$updateData = @{
+    bio = "Updated bio! Now even better."
+    interests = @("Coding", "Coffee", "Pizza")
+} | ConvertTo-Json
+
+$update = Invoke-WebRequest -Uri "$baseUrl/api/profile/update" `
+    -Method PUT `
+    -ContentType "application/json" `
+    -Headers @{Authorization = "Bearer $token"} `
+    -Body $updateData
+
+Write-Host "✅ Profile updated!" -ForegroundColor Green
+Write-Host "New Bio: $(($update.Content | ConvertFrom-Json).profile.bio)"
+
+Write-Host "`n=== TEST COMPLETE ===" -ForegroundColor Green# Profile System Test
+$baseUrl = "http://localhost:5000"
+$timestamp = Get-Date -Format "HHmmss"
+$email = "user$timestamp@test.com"
+
+Write-Host "`n=== 1. Creating User ($email) ===" -ForegroundColor Yellow
+$signup = Invoke-WebRequest -Uri "$baseUrl/api/auth/signup" `
+    -Method POST `
+    -ContentType "application/json" `
+    -Body "{`"email`": `"$email`", `"password`": `"pass12345`"}"
+
+$token = ($signup.Content | ConvertFrom-Json).token
+Write-Host "✅ User created. Token obtained." -ForegroundColor Green
+
+Write-Host "`n=== 2. Creating Profile ===" -ForegroundColor Yellow
+$profileData = @{
+    name = "Alex Test"
+    age = 28
+    gender = "male"
+    looking_for = "female"
+    location = "New York, NY"
+    bio = "Testing the system!"
+    occupation = "Tester"
+    education = "Self Taught"
+    height = 180
+    prompt1_question = "A perfect Sunday is..."
+    prompt1_answer = "Coding and coffee."
+    interests = @("Coding", "Coffee")
+} | ConvertTo-Json
+
+$profile = Invoke-WebRequest -Uri "$baseUrl/api/profile/create" `
+    -Method POST `
+    -ContentType "application/json" `
+    -Headers @{Authorization = "Bearer $token"} `
+    -Body $profileData
+
+Write-Host "✅ Profile created!" -ForegroundColor Green
+Write-Host ($profile.Content | ConvertFrom-Json).message
+
+Write-Host "`n=== 3. Fetching My Profile ===" -ForegroundColor Yellow
+$myProfile = Invoke-WebRequest -Uri "$baseUrl/api/profile/me" `
+    -Method GET `
+    -Headers @{Authorization = "Bearer $token"}
+
+$p = ($myProfile.Content | ConvertFrom-Json).profile
+Write-Host "Name: $($p.name)"
+Write-Host "Bio: $($p.bio)"
+Write-Host "Completion: $($p.completion_percentage)%" -ForegroundColor Cyan
+
+Write-Host "`n=== 4. Updating Profile ===" -ForegroundColor Yellow
+$updateData = @{
+    bio = "Updated bio! Now even better."
+    interests = @("Coding", "Coffee", "Pizza")
+} | ConvertTo-Json
+
+$update = Invoke-WebRequest -Uri "$baseUrl/api/profile/update" `
+    -Method PUT `
+    -ContentType "application/json" `
+    -Headers @{Authorization = "Bearer $token"} `
+    -Body $updateData
+
+Write-Host "✅ Profile updated!" -ForegroundColor Green
+Write-Host "New Bio: $(($update.Content | ConvertFrom-Json).profile.bio)"
+
+Write-Host "`n=== TEST COMPLETE ===" -ForegroundColor Green
