@@ -1,212 +1,154 @@
-"""
-MAIN APPLICATION  
-Entry point for the DailyMatch backend server
-"""
-
-from flask import Flask, jsonify, send_from_directory, request
+from flask import Flask
 from flask_cors import CORS
-from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
-from pathlib import Path
+from flask_socketio import SocketIO, join_room, leave_room, emit
+from routes.auth import auth_bp
+from routes.user import user_bp
+from models.database import init_db, get_db
 import os
-import sys
-from dotenv import load_dotenv
+import random
+import time
 
-# Load environment variables
-load_dotenv()
+app = Flask(__name__)
+app.config['SECRET_KEY'] = os.environ.get("SECRET_KEY", "dev_secret_key")
+app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max upload
 
-# -------------------------------------------------------------------
-# PATH SETUP
-# -------------------------------------------------------------------
-
-backend_dir = Path(__file__).parent
-sys.path.insert(0, str(backend_dir))
-
-# -------------------------------------------------------------------
-# APP SETUP
-# -------------------------------------------------------------------
-
-# Define the frontend directory
-frontend_dir = backend_dir.parent / "Forntend"
-
-app = Flask(__name__, static_folder=str(frontend_dir), static_url_path='')
-
-# Configuration from environment
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
-app.config['FLASK_ENV'] = os.getenv('FLASK_ENV', 'development')
-app.config['MAX_CONTENT_LENGTH'] = int(os.getenv('MAX_CONTENT_LENGTH', 5242880))  # 5MB default
-
-# Session security
-app.config['SESSION_COOKIE_SECURE'] = os.getenv('SESSION_COOKIE_SECURE', 'False') == 'True'
-app.config['SESSION_COOKIE_HTTPONLY'] = True
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-
-# Validate secret key
-if not app.config['SECRET_KEY'] or app.config['SECRET_KEY'] == 'your-secret-key-change-in-production':
-    raise ValueError("SECRET_KEY must be set in .env file! Generate one with: python -c 'import secrets; print(secrets.token_hex(32))'")
-
-# Enable CORS with proper configuration
-if app.config['FLASK_ENV'] == 'production':
-    allowed_origins = os.getenv('FRONTEND_URL', 'http://localhost:5000').split(',')
-    CORS(app, origins=allowed_origins, supports_credentials=True)
-else:
-    CORS(app, supports_credentials=True)  # Allow all in development
-
-# Rate Limiting
-limiter = Limiter(
-    app=app,
-    key_func=get_remote_address,
-    default_limits=["200 per day", "50 per hour"],
-    storage_uri=os.getenv('RATELIMIT_STORAGE_URL', 'memory://')
-)
-
-# Upload root: data/uploads
-UPLOAD_ROOT = backend_dir.parent / "data" / "uploads"
-app.config["UPLOAD_FOLDER"] = str(UPLOAD_ROOT)
-
-# Make sure upload directories exist
-(UPLOAD_ROOT / "profiles").mkdir(parents=True, exist_ok=True)
-(UPLOAD_ROOT / "verification").mkdir(parents=True, exist_ok=True)
-
-# -------------------------------------------------------------------
-# BLUEPRINT IMPORTS (NO CIRCULAR IMPORTS)
-# -------------------------------------------------------------------
-
-from routes.auth import bp as auth_bp
-from routes.profile import bp as profile_bp
-from routes.matches import bp as matches_bp
-from routes.chat import bp as chat_bp
-
-app.register_blueprint(auth_bp, url_prefix='/api/auth')
-app.register_blueprint(profile_bp, url_prefix='/api/profile')
-app.register_blueprint(matches_bp, url_prefix='/api/matches')
-app.register_blueprint(chat_bp, url_prefix='/api/chat')
-
-# -------------------------------------------------------------------
-# HEALTH CHECK & FILE SERVING
-# -------------------------------------------------------------------
-
-@app.route("/api/health")
-def health_check():
-    """
-    Returns 200 if server and database are OK.
-    """
-    try:
-        from models.database import get_db
-
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT 1")
-        db_status = "ok"
-    except Exception as e:
-        db_status = f"error: {e}"
-
-    return jsonify({
-        "status": "healthy",
-        "database": db_status,
-        "app": "DailyMatch",
-        "version": "2.0.0",
-        "environment": app.config['FLASK_ENV']
-    }), 200
-
-
-@app.route("/api/uploads/<path:filename>")
-def serve_uploads(filename: str):
-    """
-    Serve uploaded files from data/uploads.
-
-    Example:
-        /api/uploads/profiles/user_1_1700000000_photo.jpg
-    """
-    return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
-
-# -------------------------------------------------------------------
-# ERROR HANDLERS
-# -------------------------------------------------------------------
-
-@app.errorhandler(404)
-def not_found(e):
-    return jsonify({"error": "Endpoint not found"}), 404
-
-
-@app.errorhandler(413)
-def file_too_large(e):
-    return jsonify({"error": "File too large. Maximum size is 5MB"}), 413
-
-
-@app.errorhandler(429)
-def ratelimit_handler(e):
-    return jsonify({"error": "Rate limit exceeded. Please try again later."}), 429
-
-
-@app.errorhandler(500)
-def internal_error(e):
-    # Log the error in production
-    if app.config['FLASK_ENV'] == 'production':
-        import traceback
-        print(f"Internal error: {traceback.format_exc()}")
-    return jsonify({"error": "Internal server error"}), 500
-
-# -------------------------------------------------------------------
-# SECURITY HEADERS
-# -------------------------------------------------------------------
-
-@app.after_request
-def add_security_headers(response):
-    """Add security headers to all responses"""
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['X-XSS-Protection'] = '1; mode=block'
-    
-    if app.config['FLASK_ENV'] == 'production':
-        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
-    
-    return response
-
-# -------------------------------------------------------------------
-# MAIN ENTRY POINT
-# -------------------------------------------------------------------
-
-if __name__ == "__main__":
-    # Initialize database schema
-    from models.database import init_db
-
-    print("Initializing database...")
+# Initialize database on startup
+try:
     init_db()
+except Exception as e:
+    print(f"DB Init: {e}")
 
-    print("\n" + "=" * 60)
-    print("💘 DailyMatch Backend Server")
-    print("=" * 60)
-    print(f"🌐 Server:  http://localhost:5000")
-    print(f"📊 Environment: {app.config['FLASK_ENV']}")
-    print(f"🔒 Rate Limiting: Enabled")
-    print("\n📍 API Endpoints:")
-    print("")
-    print("   Auth:")
-    print("     POST /api/auth/signup")
-    print("     POST /api/auth/login")
-    print("     GET  /api/auth/me")
-    print("")
-    print("   Profile:")
-    print("     GET  /api/profile/prompts")
-    print("     POST /api/profile/create")
-    print("     GET  /api/profile/me")
-    print("     PUT  /api/profile/update")
-    print("     POST /api/profile/photos/upload")
-    print("")
-    print("   Matches:")
-    print("     GET  /api/matches/daily")
-    print("     POST /api/matches/action")
-    print("")
-    print("   Chat:")
-    print("     GET  /api/chat/conversations")
-    print("     GET  /api/chat/thread/<match_id>")
-    print("     POST /api/chat/send")
-    print("")
-    print("   Health:")
-    print("     GET  /api/health")
-    print("=" * 60 + "\n")
+# Enable CORS for all domains
+CORS(app, resources={r"/*": {"origins": "*"}})
 
-    # Run with appropriate settings
-    debug_mode = app.config['FLASK_ENV'] != 'production'
-    app.run(debug=debug_mode, host="0.0.0.0", port=5000)
+# Initialize SocketIO
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+
+# Register Blueprints
+app.register_blueprint(auth_bp, url_prefix='/api/auth')
+app.register_blueprint(user_bp, url_prefix='/api/user')
+
+@app.route('/api/health')
+def health():
+    return {'status': 'ok'}
+
+# --- Socket.IO Events ---
+
+@socketio.on('connect')
+def handle_connect():
+    print('Client connected')
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    print('Client disconnected')
+
+@socketio.on('join')
+def on_join(data):
+    room = data.get('room')
+    if room:
+        join_room(room)
+        print(f'Client joined room: {room}')
+        
+        # Load Chat History
+        try:
+            conn = get_db()
+            cursor = conn.cursor()
+            
+            print(f"DEBUG: Looking for match/room ID: {room}")
+            # Find the users in this match/room
+            cursor.execute("SELECT user1_id, user2_id FROM matches WHERE id = ?", (room,))
+            match_row = cursor.fetchone()
+            
+            if match_row:
+                user1, user2 = match_row['user1_id'], match_row['user2_id']
+                print(f"DEBUG: Found match between {user1} and {user2}")
+                
+                # Fetch messages between them
+                cursor.execute('''
+                    SELECT * FROM messages 
+                    WHERE (sender_id = ? AND receiver_id = ?) 
+                       OR (sender_id = ? AND receiver_id = ?)
+                    ORDER BY created_at ASC
+                ''', (user1, user2, user2, user1))
+                
+                rows = cursor.fetchall()
+                print(f"DEBUG: Loading {len(rows)} messages from history")
+                
+                history = []
+                for row in rows:
+                    history.append({
+                        '_id': str(row['id']), # Unique ID
+                        'text': row['text'],
+                        'senderId': str(row['sender_id']),
+                        'timestamp': row['created_at'],
+                        'status': 'read' if row['read'] else 'sent'
+                    })
+                
+                emit('chat_history', history, room=room)
+            else:
+                 print(f"DEBUG: No match found for room {room}")
+                
+            conn.close()
+        except Exception as e:
+            print(f"Error loading history: {e}")
+
+@socketio.on('leave')
+def on_leave(data):
+    room = data.get('room')
+    if room:
+        leave_room(room)
+        print(f'Client left room: {room}')
+
+@socketio.on('send_message')
+def handle_message(data):
+    room = data.get('room')
+    message_text = data.get('text')
+    sender_id = data.get('senderId')
+    
+    if room and message_text and sender_id:
+        print(f'Message in {room} from {sender_id}: {message_text}')
+        
+        # Save to DB
+        try:
+            conn = get_db()
+            cursor = conn.cursor()
+            
+            # Identify receiver (the other person in the match)
+            cursor.execute("SELECT user1_id, user2_id FROM matches WHERE id = ?", (room,))
+            match_row = cursor.fetchone()
+            
+            if match_row:
+                u1, u2 = match_row['user1_id'], match_row['user2_id']
+                receiver_id = u2 if str(u1) == str(sender_id) else u1
+                
+                print(f"DEBUG: Saving msg from {sender_id} to {receiver_id}")
+                
+                cursor.execute('''
+                    INSERT INTO messages (sender_id, receiver_id, text)
+                    VALUES (?, ?, ?)
+                ''', (sender_id, receiver_id, message_text))
+                
+                conn.commit()
+                new_msg_id = cursor.lastrowid
+                print(f"DEBUG: Msg saved with ID {new_msg_id}")
+                
+                # Emit to room
+                emit('receive_message', {
+                    '_id': str(new_msg_id),
+                    'text': message_text,
+                    'senderId': sender_id,
+                    'timestamp': data.get('timestamp')
+                }, room=room)
+            else:
+                print(f"DEBUG: Cannot save message, room {room} not found in DB")
+                
+            conn.close()
+        except Exception as e:
+            print(f"Error saving message: {e}")
+
+if __name__ == '__main__':
+    # Initialize database tables
+    init_db()
+    
+    print("Starting Flask-SocketIO server on port 5000...")
+    socketio.run(app, host='0.0.0.0', port=5000, debug=True)
